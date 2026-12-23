@@ -119,6 +119,10 @@ jobs:
 
     needs: [set-config]
 
+    env:
+      # FORK-ONLY TEST: uploads to Google Cloud need rerun's secrets, which forks don't have.
+      HAS_GCP: ${{ secrets.GOOGLE_WORKLOAD_IDENTITY_PROVIDER != '' }}
+
     runs-on: ${{ needs.set-config.outputs.RUNNER }}
     container:
       image: ${{ fromJson(needs.set-config.outputs.CONTAINER) }}
@@ -199,12 +203,21 @@ jobs:
           tar -czf bundle-out/Rerun.app.tar.gz -C bundle-out Rerun.app
 
       - name: "Upload rerun-cli (commit)"
+        if: ${{ env.HAS_GCP == 'true' }}
         uses: google-github-actions/upload-cloud-storage@6397bd7208e18d13ba2619ee21b9873edc94427a # v3.0.0
         with:
           path: "./target/${{ needs.set-config.outputs.TARGET }}/release/${{ needs.set-config.outputs.BIN_NAME }}"
           destination: "rerun-builds/commit/${{ steps.get-sha.outputs.sha }}/rerun-cli/${{ inputs.PLATFORM }}"
           parent: false
           process_gcloudignore: false
+
+      # FORK-ONLY TEST: without Google Cloud, hand the binary to the wheel build as a workflow artifact.
+      - name: "Save rerun-cli artifact (no Google Cloud)"
+        if: ${{ env.HAS_GCP != 'true' }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: rerun-cli-${{ inputs.PLATFORM }}
+          path: "./target/${{ needs.set-config.outputs.TARGET }}/release/${{ needs.set-config.outputs.BIN_NAME }}"
 
       - name: "Upload Rerun.app (commit, macOS)"
         if: inputs.PLATFORM == 'macos-arm64'

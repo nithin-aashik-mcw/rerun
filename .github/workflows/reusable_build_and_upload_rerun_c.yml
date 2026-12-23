@@ -62,7 +62,8 @@ permissions:
 jobs:
   set-config:
     name: Set Config (${{ inputs.PLATFORM }})
-    runs-on: ubuntu-latest-16-cores
+    # FORK-ONLY TEST: forks don't have rerun's larger runners.
+    runs-on: ubuntu-latest
     outputs:
       RUNNER: ${{ steps.set-config.outputs.runner }}
       TARGET: ${{ steps.set-config.outputs.target }}
@@ -117,6 +118,10 @@ jobs:
 
     needs: [set-config]
 
+    env:
+      # FORK-ONLY TEST: uploads to Google Cloud need rerun's secrets, which forks don't have.
+      HAS_GCP: ${{ secrets.GOOGLE_WORKLOAD_IDENTITY_PROVIDER != '' }}
+
     runs-on: ${{ needs.set-config.outputs.RUNNER }}
     container:
       image: ${{ fromJson(needs.set-config.outputs.CONTAINER) }}
@@ -164,6 +169,7 @@ jobs:
           echo "sha=$(echo $full_commit | cut -c1-7)" >> "$GITHUB_OUTPUT"
 
       - name: "Upload rerun_c (commit)"
+        if: ${{ env.HAS_GCP == 'true' }}
         uses: google-github-actions/upload-cloud-storage@6397bd7208e18d13ba2619ee21b9873edc94427a # v3.0.0
         with:
           path: "./target/${{ needs.set-config.outputs.TARGET }}/release/${{ needs.set-config.outputs.LIB_NAME }}"

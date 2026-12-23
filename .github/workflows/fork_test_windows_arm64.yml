@@ -1,0 +1,127 @@
+# FORK-ONLY TEST: runs the Windows ARM64 CI jobs on a fork, without rerun's secrets or larger runners.
+# Do not merge upstream.
+#
+# - The Rust test and C++ jobs are copies of the Windows ARM64 jobs in `reusable_checks_rust.yml`
+#   and `reusable_checks_cpp.yml`, because those workflows also start jobs on rerun's larger runners.
+# - rerun_c and rerun-cli use the real reusable build workflows. Without Google Cloud they skip
+#   their uploads.
+name: "Fork test: Windows ARM64"
+
+on:
+  push:
+    branches:
+      - "windows-arm64-ci-fork-test"
+  workflow_dispatch:
+
+permissions:
+  contents: "read"
+  id-token: "write"
+  packages: "read"
+
+defaults:
+  run:
+    shell: bash --noprofile --norc -euo pipefail {0}
+
+env:
+  # Empty, so that `.cargo/config.toml` doesn't enable `re_workspace_hack`.
+  RUSTFLAGS: ""
+  CARGO_BUILD_WARNINGS: deny
+  RUST_BACKTRACE: full
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Same as the `windows-arm64` entry of `mac-windows-tests-main` in `reusable_checks_rust.yml`.
+  rust-tests:
+    name: Rust tests (build only)
+    timeout-minutes: 300
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          lfs: true
+
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache_key: "build-windows-arm64"
+          save_cache: false
+          workload_identity_provider: ${{ secrets.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
+
+      - uses: prefix-dev/setup-pixi@a09b6247153796b190642a2b53fac4241043cf6f # v0.10.0
+        with:
+          pixi-version: v0.82.1
+
+      - name: Rust tests
+        run: pixi run rs-check --only tests_build_only
+
+      - name: Report disk usage
+        if: always()
+        run: df -h
+
+  # Same as `cpp-tests-windows-arm64` in `reusable_checks_cpp.yml`.
+  cpp-tests:
+    name: C++ build & test - Windows ARM64, C++17
+    timeout-minutes: 120
+    runs-on: windows-11-arm
+    env:
+      RERUN_SET_CXX_VERSION: "17"
+      RERUN_WERROR: "ON"
+      CC: cl
+      CXX: cl
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Set up Rust
+        uses: ./.github/actions/setup-rust
+        with:
+          cache_key: cpp-windows-arm64
+          save_cache: false
+          workload_identity_provider: ${{ secrets.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GOOGLE_SERVICE_ACCOUNT }}
+
+      - name: Set up MSVC (ARM64)
+        run: |
+          python scripts/ci/export_msvc_env.py --arch arm64
+
+      - name: Show build tools
+        run: |
+          Get-Command cl, link, cmake, ninja | Format-Table -AutoSize Name, Source
+          cmake --version
+
+      - name: cpp-clean
+        run: Remove-Item -Recurse -Force -ErrorAction SilentlyContinue build, CMakeCache.txt, CMakeFiles
+
+      - name: cpp-build-all
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake -G 'Ninja' -B build/debug -S . -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_BUILD_TYPE=Debug
+          cmake --build build/debug --config Debug --target ALL
+
+      - name: cpp-test
+        env:
+          RERUN_STRICT: "1"
+          PYTHONWARNINGS: error
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          cmake --build build/debug --config Debug --target rerun_sdk_tests
+          ./build/debug/rerun_cpp/tests/rerun_sdk_tests
+
+  build-rerun_c:
+    name: "Windows-arm64: Build rerun_c"
+    uses: ./.github/workflows/reusable_build_and_upload_rerun_c.yml
+    with:
+      CONCURRENCY: fork-test-windows-arm64-${{ github.ref_name }}
+      PLATFORM: windows-arm64
+    secrets: inherit
+
+  build-rerun-cli:
+    name: "Windows-arm64: Build rerun-cli"
+    uses: ./.github/workflows/reusable_build_and_upload_rerun_cli.yml
+    with:
+      CONCURRENCY: fork-test-windows-arm64-${{ github.ref_name }}
+      PLATFORM: windows-arm64
+    secrets: inherit

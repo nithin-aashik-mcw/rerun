@@ -90,7 +90,9 @@ runs:
         cat "$config_file"
         echo "PYO3_CONFIG_FILE=$config_file" >> "$GITHUB_ENV"
 
+    # FORK-ONLY TEST: forks have no Google Cloud secrets, so skip the login and sccache (which caches in Google Cloud).
     - name: Set up GCP credentials
+      if: ${{ inputs.workload_identity_provider != '' }}
       uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
       with:
         workload_identity_provider: ${{ inputs.workload_identity_provider }}
@@ -116,6 +118,7 @@ runs:
         done
 
     - name: Set up sccache
+      if: ${{ inputs.workload_identity_provider != '' }}
       shell: bash --noprofile --norc -euo pipefail {0}
       run: |
         "$GITHUB_ACTION_PATH/../../scripts/setup_sccache.sh" --version v0.14.0 --backend gcs
